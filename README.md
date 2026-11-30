@@ -2,7 +2,7 @@
 
 [官网](https://spiceagent.vercel.app/) · [GitHub](https://github.com/beelovelife/spice)
 
-> 一个使用 Python 构建的本地 coding agent，提供 CLI / TUI 两种交互形态，支持多 LLM provider、可扩展工具体系、会话持久化、上下文压缩、技能（skills）与本地扩展（extensions）。
+> 一个使用 Python 构建的本地通用 Agent 与可扩展 Agent Harness，提供 CLI / TUI 两种交互形态，支持多 LLM provider、受控工具与沙箱、可恢复会话、上下文压缩、技能（skills）、MCP 与本地扩展（extensions）。
 
 Spice 强调架构边界清晰、运行链路可追踪、会话可恢复、工具受控。整体心态是「核心稳、能力放边缘」：默认尽量从 CLI 命令、skill、扩展、配置项接入新能力，避免把 agent loop 写成万能大文件。
 

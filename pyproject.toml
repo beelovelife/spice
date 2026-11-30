@@ -1,11 +1,11 @@
 [project]
 name = "spice"
 version = "0.2.0"
-description = "A local coding agent with CLI and TUI interfaces, multi-provider LLM support, controlled tools, and persistent sessions."
+description = "A local general-purpose agent and extensible agent harness with CLI and TUI interfaces, multi-provider LLM support, controlled tools, and persistent sessions."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
-keywords = ["agent", "coding-agent", "llm", "cli", "tui"]
+keywords = ["agent", "agent-harness", "llm", "cli", "tui"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",

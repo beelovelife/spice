@@ -588,7 +588,7 @@ class MemoryDistiller:
             Message(
                 role="system",
                 content=(
-                    "You distill coding-agent history summaries into durable long-term memory. "
+                    "You distill agent history summaries into durable long-term memory. "
                     "Return only valid JSON. Do not include markdown fences."
                 ),
             ),

@@ -195,7 +195,7 @@ async def generate_summary(
         Message(
             role="system",
             content=(
-                "You summarize prior conversation context for another coding agent. "
+                "You summarize prior conversation context for another local agent. "
                 "Do not continue the conversation. Only produce the requested summary."
             ),
         ),
