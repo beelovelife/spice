@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass
 from io import StringIO
 import unittest
@@ -11,6 +12,7 @@ import pytest
 import spice.cli.main as cli_main
 import spice.cli.commands as cli_commands
 import spice.cli.run_interactive as run_interactive
+import spice.llm.config as config_module
 from spice.cli.commands import InteractiveCommandContext, SlashCommandRegistry
 from spice.agent.tool_results import build_tool_result_metadata
 from spice.agent.sessions import SessionEntry, SessionInfo, SessionStore
@@ -361,6 +363,122 @@ def test_interactive_clear_alias_routes_to_clear_command(monkeypatch) -> None:
     asyncio.run(run_interactive.run_conversation(cli_main.console))
 
     assert seen[0] == "/clear"
+
+
+@pytest.fixture
+def web_config_paths(tmp_path, monkeypatch):
+    settings_path = tmp_path / "settings.json"
+    secrets_path = tmp_path / "secrets.json"
+    monkeypatch.setattr(config_module, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config_module, "SETTINGS_PATH", settings_path)
+    monkeypatch.setattr(config_module, "SECRETS_PATH", secrets_path)
+    return settings_path, secrets_path
+
+
+@pytest.mark.parametrize("selected", ["deepseek", "tavily"])
+@pytest.mark.parametrize("custom_env", [False, True])
+def test_config_set_web_saves_both_keys_independently(web_config_paths, selected, custom_env) -> None:
+    settings_path, secrets_path = web_config_paths
+    secrets_path.write_text(json.dumps({"DEEPSEEK_API_KEY": "chat-secret"}), encoding="utf-8")
+    runner = CliRunner()
+    result = runner.invoke(cli_main.config_app, ["set", "web.provider", selected])
+    assert result.exit_code == 0, result.output
+    expected_secrets = {"DEEPSEEK_API_KEY": "chat-secret"}
+    for provider in ("deepseek", "tavily"):
+        if custom_env:
+            env_name = f"CUSTOM_{provider.upper()}_WEB_KEY"
+            result = runner.invoke(cli_main.config_app, [
+                "set", f"web.providers.{provider}.api_key_env", env_name,
+            ])
+            assert result.exit_code == 0, result.output
+        else:
+            env_name = config_module.DEFAULT_WEB_CONFIG["providers"][provider]["api_key_env"]
+        before = settings_path.read_bytes()
+        secret = f"private-{provider}-web-secret"
+        result = runner.invoke(cli_main.config_app, [
+            "set", f"web.providers.{provider}.api-key", secret,
+        ])
+        assert result.exit_code == 0, result.output
+        assert f"Saved web API key for {provider}." in result.output
+        assert secret not in result.output
+        assert settings_path.read_bytes() == before
+        expected_secrets[env_name] = secret
+        config = config_module.load_config()
+        assert config_module.get_web_provider(config) == selected
+        assert config_module.get_web_api_key_env(config, provider) == env_name
+    assert json.loads(secrets_path.read_text(encoding="utf-8")) == expected_secrets
+    settings_text = settings_path.read_text(encoding="utf-8")
+    for secret in expected_secrets.values():
+        assert secret not in settings_text
+    web = json.loads(settings_text)["web"]
+    assert all(set(settings) == {"api_key_env"} for settings in web["providers"].values())
+
+
+def test_config_set_web_key_preserves_env_name_matching_chat_provider(web_config_paths) -> None:
+    _, secrets_path = web_config_paths
+    cli_main.config_set("web.providers.tavily.api_key_env", "deepseek")
+    cli_main.config_set("web.providers.tavily.api-key", "web-secret")
+    assert json.loads(secrets_path.read_text(encoding="utf-8")) == {"deepseek": "web-secret"}
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("web.provider", value) for value in ("brave", "", "DeepSeek", " tavily ")]
+    + [
+        (f"web.providers.{provider}.api_key_env", value)
+        for provider in ("deepseek", "tavily")
+        for value in ("", " ", "1KEY", "KEY-NAME", "KEY NAME", "$KEY", "KEY=VALUE", "KEY\n", "密钥")
+    ]
+    + [
+        (f"web.providers.{provider}.api-key", value)
+        for provider in ("deepseek", "tavily")
+        for value in ("", "  ")
+    ]
+    + [("web.providers.brave.api_key_env", "VALID_KEY"), ("web.providers.brave.api-key", "secret")],
+)
+def test_config_set_web_invalid_values_do_not_save(web_config_paths, key, value) -> None:
+    settings_path, secrets_path = web_config_paths
+    settings_path.write_text(json.dumps({"web": {"provider": "tavily"}}), encoding="utf-8")
+    secrets_path.write_text(json.dumps({"TAVILY_API_KEY": "existing-key"}), encoding="utf-8")
+    before_settings = settings_path.read_bytes()
+    before_secrets = secrets_path.read_bytes()
+    with pytest.raises(cli_main.typer.BadParameter):
+        cli_main.config_set(key, value)
+    assert settings_path.read_bytes() == before_settings
+    assert secrets_path.read_bytes() == before_secrets
+
+
+@pytest.mark.parametrize("web", [
+    None,
+    {"provider": "brave"},
+    {"providers": None},
+    {"providers": {"deepseek": []}},
+    {"providers": {"deepseek": {"api_key_env": ""}}},
+])
+def test_config_set_web_key_rejects_malformed_existing_config(web_config_paths, web) -> None:
+    settings_path, secrets_path = web_config_paths
+    settings_path.write_text(json.dumps({"web": web}), encoding="utf-8")
+    before = settings_path.read_bytes()
+    result = CliRunner().invoke(cli_main.config_app, [
+        "set", "web.providers.deepseek.api-key", "private-key-value",
+    ])
+    assert result.exit_code == 2
+    assert "Invalid value" in result.output
+    assert "private-key-value" not in result.output
+    assert settings_path.read_bytes() == before
+    assert not secrets_path.exists()
+
+
+def test_config_set_web_can_repair_invalid_provider_and_env(web_config_paths) -> None:
+    settings_path, _ = web_config_paths
+    settings_path.write_text(json.dumps({"web": {"provider": "brave"}}), encoding="utf-8")
+    cli_main.config_set("web.provider", "deepseek")
+    assert config_module.get_web_provider(config_module.load_config()) == "deepseek"
+    settings_path.write_text(json.dumps({"web": {
+        "providers": {"tavily": {"api_key_env": ""}},
+    }}), encoding="utf-8")
+    cli_main.config_set("web.providers.tavily.api_key_env", "CUSTOM_WEB_KEY")
+    assert config_module.get_web_api_key_env(config_module.load_config()) == "CUSTOM_WEB_KEY"
 
 
 def test_config_set_storage_backend(monkeypatch) -> None:

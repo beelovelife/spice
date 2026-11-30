@@ -46,6 +46,21 @@ def test_tools_json_and_show_use_shared_catalog(monkeypatch) -> None:
     assert json.loads(detail.output)["parameters"]["type"] == "object"
 
 
+def test_tools_show_web_backend_and_fetch_schema(monkeypatch) -> None:
+    _prepare_cli(monkeypatch)
+    monkeypatch.setattr(system_commands, "load_config", lambda: SpiceConfig(web={"provider": "deepseek"}))
+    monkeypatch.setattr("spice.tools.catalog.get_web_api_key", lambda config: "configured")
+
+    result = CliRunner().invoke(cli_main.app, ["tools", "show", "web_fetch", "--json"])
+
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert payload["note"] == "backend: deepseek"
+    assert payload["status"] == "enabled"
+    assert payload["parameters"]["required"] == ["url"]
+    assert payload["risk"] == "read-only"
+
+
 def test_doctor_json_returns_nonzero_for_errors(monkeypatch) -> None:
     _prepare_cli(monkeypatch)
     report = DoctorReport(

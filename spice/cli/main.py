@@ -34,6 +34,8 @@ from spice.llm.config import (
     SECRETS_PATH,
     SETTINGS_PATH,
     get_api_key,
+    get_web_api_key_env,
+    get_web_provider,
     load_config,
     save_config,
     save_secret,
@@ -854,14 +856,49 @@ def config_path() -> None:
 
 @config_app.command("set")
 def config_set(key: str, value: str) -> None:
-    """Set model, tool runtime, retry/fallback, storage, and diagnostic settings."""
+    """Set model, web, tool, routing, and storage settings."""
     if key == "api-key":
         provider = load_config().provider
         save_secret(provider, value)
         console.print(f"Saved API key for {provider}.")
         return
     config = load_config()
-    if key in {"default-model", "default_model", "defaultModel"}:
+    if key == "web.provider":
+        try:
+            if not isinstance(config.web, dict):
+                raise ValueError("web must be an object")
+            config.web["provider"] = value
+            get_web_provider(config)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    elif key in {
+        "web.providers.deepseek.api_key_env",
+        "web.providers.tavily.api_key_env",
+        "web.providers.deepseek.api-key",
+        "web.providers.tavily.api-key",
+    }:
+        provider = key.split(".")[2]
+        try:
+            if key.endswith(".api-key"):
+                env_name = get_web_api_key_env(config, provider)
+                if not value.strip():
+                    raise ValueError("Web API key cannot be empty")
+                save_secret(provider, value, env_name=env_name)
+                console.print(f"Saved web API key for {provider}.")
+                return
+            if not isinstance(config.web, dict):
+                raise ValueError("web must be an object")
+            providers = config.web.setdefault("providers", {})
+            if not isinstance(providers, dict):
+                raise ValueError("web.providers must be an object")
+            settings = providers.setdefault(provider, {})
+            if not isinstance(settings, dict):
+                raise ValueError(f"web.providers.{provider} must be an object")
+            settings["api_key_env"] = value
+            get_web_api_key_env(config, provider)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    elif key in {"default-model", "default_model", "defaultModel"}:
         model = ModelRegistry().find(None, value)
         if not model:
             raise typer.BadParameter(f"Unknown model profile: {value}")
@@ -951,6 +988,8 @@ def config_set(key: str, value: str) -> None:
     else:
         raise typer.BadParameter(
             "Supported keys: default-model, api-key, memory.enabled, logging.retention_days, "
+            "web.provider, web.providers.<deepseek|tavily>.api_key_env, "
+            "web.providers.<deepseek|tavily>.api-key, "
             "storage.*, tools.*, modelRouting.retry.*, modelRouting.fallback.*"
         )
     save_config(config)

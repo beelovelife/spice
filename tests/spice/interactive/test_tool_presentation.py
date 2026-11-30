@@ -6,6 +6,9 @@ def test_builtin_tools_have_distinct_semantic_icons() -> None:
     assert tool_icon("search_files") == "⌕"
     assert tool_icon("bash") == "⌘"
     assert tool_icon("web_search") == "◎"
+    assert tool_icon("web_fetch") == "◎"
+    assert tool_presentation("web_fetch").category == "web"
+    assert tool_presentation("web_fetch").label == "Read web page"
     assert tool_icon("update_todo") == "☑"
 
 

@@ -25,14 +25,14 @@ TOOLSETS = {
     "core": ["get_current_time"],
     "file": ["list_dir", "read_file", "read_files", "view_image", "write_file", "edit_file", "apply_patch", "search_files"],
     "bash": ["bash"],
-    "web": ["web_search"],
+    "web": ["web_search", "web_fetch"],
     "browser": ["browser_check"],
     "skill": ["skills_list", "skill_view"],
     "memory": ["memory"],
     "subagent": ["spawn_subagents"],
 }
 
-READ_ONLY_TOOLS = ["get_current_time", "list_dir", "read_file", "read_files", "view_image", "search_files", "web_search", "skills_list", "skill_view"]
+READ_ONLY_TOOLS = ["get_current_time", "list_dir", "read_file", "read_files", "view_image", "search_files", "web_search", "web_fetch", "skills_list", "skill_view"]
 
 
 @dataclass(frozen=True)
