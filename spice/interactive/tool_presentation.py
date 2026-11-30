@@ -24,6 +24,7 @@ _TOOL_PRESENTATIONS: dict[str, ToolPresentation] = {
     "apply_patch": ToolPresentation("◆", "Apply patch", "file_edit"),
     "bash": ToolPresentation("⌘", "Run command", "shell"),
     "web_search": ToolPresentation("◎", "Search web", "web"),
+    "web_fetch": ToolPresentation("◎", "Read web page", "web"),
     "get_current_time": ToolPresentation("◷", "Get time", "utility"),
     "skills_list": ToolPresentation("✦", "List skills", "skill"),
     "skill_view": ToolPresentation("✦", "View skill", "skill"),

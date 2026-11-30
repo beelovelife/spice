@@ -144,6 +144,36 @@ def test_skill_read_failure_does_not_start_a_turn(tmp_path, skill_file, monkeypa
     assert any(isinstance(view, TextView) and view.style == "error" for view in result.views)
 
 
+@pytest.mark.parametrize("provider", ["deepseek", "tavily"])
+def test_shared_tools_and_settings_show_web_backend(tmp_path, monkeypatch, provider) -> None:
+    from spice.llm.config import SpiceConfig
+
+    config = SpiceConfig(web={"provider": provider})
+    monkeypatch.setattr("spice.interactive.commands.load_config", lambda: config)
+    monkeypatch.setattr("spice.tools.catalog.get_web_api_key", lambda config: "configured")
+    session = SimpleNamespace(
+        session_label="test",
+        model=SimpleNamespace(provider="openai", id="test", protocol=None, output_tokens=1000),
+        get_active_tools=lambda: ["web_search", "web_fetch"],
+    )
+    registry = SlashCommandRegistry()
+    tables = {}
+    for raw in ("/tools", "/settings"):
+        result = asyncio.run(registry.execute(raw, CommandContext(
+            session=session,
+            cwd=tmp_path,
+            port=FakePort(),
+            raw=raw,
+            args="",
+            confirm_policy=ConfirmPolicy(),
+        )))
+        tables[raw] = next(view for view in result.views if isinstance(view, TableView))
+    assert ("web.provider", provider) in tables["/settings"].rows
+    web_rows = [row for row in tables["/tools"].rows if row[1] in {"web_search", "web_fetch"}]
+    assert len(web_rows) == 2
+    assert all(row[0] == "enabled" and f"backend: {provider}" in row[-1] for row in web_rows)
+
+
 def test_each_command_has_bound_handler() -> None:
     for command in SlashCommandRegistry().list_commands():
         assert callable(command.handler)

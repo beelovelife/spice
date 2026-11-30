@@ -136,6 +136,12 @@ async def handle_settings(ctx: CommandContext) -> CommandResult:
         ("active model", f"{session.model.provider}/{session.model.id}"),
         ("protocol", session.model.protocol or "provider default"),
         ("default model", config.default_model),
+        (
+            "web.provider",
+            str(config.web.get("provider", "tavily"))
+            if isinstance(config.web, dict)
+            else "invalid",
+        ),
         ("temperature", str(config.temperature)),
         ("memory.enabled", str(config.memory_enabled).lower()),
         (

@@ -6,6 +6,7 @@ import copy
 import json
 import logging
 import os
+import re
 import stat
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -72,6 +73,14 @@ DEFAULT_TOOLS_CONFIG: dict[str, Any] = {
     "default_timeout_seconds": 120,
 }
 
+DEFAULT_WEB_CONFIG: dict[str, Any] = {
+    "provider": "tavily",
+    "providers": {
+        "deepseek": {"api_key_env": "DEEPSEEK_SEARCH_API_KEY"},
+        "tavily": {"api_key_env": "TAVILY_API_KEY"},
+    },
+}
+
 DEFAULT_MODEL_ROUTING_CONFIG: dict[str, Any] = {
     "retry": {
         "enabled": True,
@@ -116,6 +125,9 @@ class SpiceConfig:
     )
     model_routing: dict[str, Any] = field(
         default_factory=lambda: copy.deepcopy(DEFAULT_MODEL_ROUTING_CONFIG)
+    )
+    web: dict[str, Any] = field(
+        default_factory=lambda: copy.deepcopy(DEFAULT_WEB_CONFIG)
     )
 
 
@@ -195,6 +207,7 @@ def load_config() -> SpiceConfig:
 
 
 def save_config(config: SpiceConfig) -> None:
+    web = _validated_web_config(config)
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     _ensure_private_file(SETTINGS_PATH, label="settings")
     data = _read_json(SETTINGS_PATH)
@@ -244,6 +257,7 @@ def save_config(config: SpiceConfig) -> None:
             "storage": config.storage,
             "tools": config.tools,
             "modelRouting": config.model_routing,
+            "web": web,
         }
     )
     _write_private_json(SETTINGS_PATH, payload)
@@ -344,6 +358,15 @@ def _config_values_from_settings(data: dict[str, Any]) -> dict[str, Any]:
     if isinstance(routing_settings, dict):
         values["model_routing"] = _normalize_model_routing_config(routing_settings)
 
+    if "web" in data:
+        web_settings = data["web"]
+        # Preserve invalid values rather than silently switching backends or credentials.
+        values["web"] = (
+            _deep_merge(DEFAULT_WEB_CONFIG, web_settings)
+            if isinstance(web_settings, dict)
+            else copy.deepcopy(web_settings)
+        )
+
     # Backward-compatible flat settings for older config.json-style files.
     for key, value in data.items():
         if key not in SpiceConfig.__dataclass_fields__:
@@ -352,6 +375,7 @@ def _config_values_from_settings(data: dict[str, Any]) -> dict[str, Any]:
             "sandbox",
             "storage",
             "tools",
+            "web",
             "model_routing",
             "model_profiles",
             "models",
@@ -444,15 +468,67 @@ def _deep_merge(defaults: dict[str, Any], overrides: dict[str, Any]) -> dict[str
     return result
 
 
+def _validate_web_provider(provider: Any) -> str:
+    if not isinstance(provider, str) or provider not in {"deepseek", "tavily"}:
+        raise ValueError("web.provider must be one of: deepseek, tavily")
+    return provider
+
+
+def _validated_web_config(config: SpiceConfig) -> dict[str, Any]:
+    if not isinstance(config.web, dict):
+        raise ValueError("web must be an object")
+    web = _deep_merge(DEFAULT_WEB_CONFIG, config.web)
+    _validate_web_provider(web["provider"])
+    providers = web["providers"]
+    if not isinstance(providers, dict):
+        raise ValueError("web.providers must be an object")
+    for provider in ("deepseek", "tavily"):
+        settings = providers[provider]
+        if not isinstance(settings, dict):
+            raise ValueError(f"web.providers.{provider} must be an object")
+        env_name = settings["api_key_env"]
+        if not isinstance(env_name, str) or not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]*", env_name
+        ):
+            raise ValueError(
+                f"web.providers.{provider}.api_key_env must be a valid environment variable name"
+            )
+        # Web credentials belong in secrets.json, never inline in settings.json.
+        for key in ("apiKey", "api_key", "api-key"):
+            settings.pop(key, None)
+    return web
+
+
+def get_web_provider(config: SpiceConfig) -> str:
+    """Return the explicitly configured web backend, rejecting invalid settings."""
+    return _validated_web_config(config)["provider"]
+
+
+def get_web_api_key_env(config: SpiceConfig, provider: str | None = None) -> str:
+    """Return a web backend's credential env name without using chat defaults."""
+    web = _validated_web_config(config)
+    selected = web["provider"] if provider is None else _validate_web_provider(provider)
+    return web["providers"][selected]["api_key_env"]
+
+
+def get_web_api_key(config: SpiceConfig) -> str | None:
+    """Read only the selected web backend's exact environment/secret entry."""
+    env_name = get_web_api_key_env(config)
+    return get_api_key(env_name, [env_name])
+
+
 def load_secrets() -> dict[str, Any]:
     _ensure_private_file(SECRETS_PATH, label="secrets")
     return _read_json(SECRETS_PATH)
 
 
-def save_secret(provider: str, api_key: str) -> None:
+def save_secret(provider: str, api_key: str, *, env_name: str | None = None) -> None:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     secrets = load_secrets()
-    secret_name = (ENV_KEYS.get(provider) or [provider])[0]
+    # An explicit env name must not be remapped even if it is also a provider name.
+    secret_name = (
+        env_name if env_name is not None else (ENV_KEYS.get(provider) or [provider])[0]
+    )
     secrets[secret_name] = api_key
     _write_private_json(SECRETS_PATH, secrets)
 

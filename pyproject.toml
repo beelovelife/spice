@@ -18,6 +18,7 @@ classifiers = [
 dependencies = [
     "anthropic>=0.75.0",
     "google-genai>=1.55.0",
+    "httpx>=0.28.1",
     "mcp>=1.27,<2",
     "openai>=2.14.0",
     "pillow>=11.0",

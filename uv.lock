@@ -1663,6 +1663,7 @@ source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
     { name = "google-genai" },
+    { name = "httpx" },
     { name = "mcp" },
     { name = "openai" },
     { name = "pillow" },
@@ -1692,6 +1693,7 @@ dev = [
 requires-dist = [
     { name = "anthropic", specifier = ">=0.75.0" },
     { name = "google-genai", specifier = ">=1.55.0" },
+    { name = "httpx", specifier = ">=0.28.1" },
     { name = "mcp", specifier = ">=1.27,<2" },
     { name = "openai", specifier = ">=2.14.0" },
     { name = "pillow", specifier = ">=11.0" },

@@ -35,6 +35,15 @@ def test_doctor_report_is_ready_with_valid_local_configuration(
     }
 
 
+def test_doctor_reports_missing_selected_web_key(monkeypatch) -> None:
+    monkeypatch.setattr("spice.tools.catalog.get_web_api_key", lambda config: None)
+    check = diagnostics._tools_check(SpiceConfig(web={"provider": "deepseek"}))
+    assert check.status == "warning"
+    for tool in ("web_search", "web_fetch"):
+        assert any(tool in detail and "DEEPSEEK_SEARCH_API_KEY" in detail for detail in check.details)
+    assert all("TAVILY_API_KEY" not in detail for detail in check.details)
+
+
 def test_doctor_report_marks_missing_model_key_as_error(tmp_path, monkeypatch) -> None:
     settings = tmp_path / "settings.json"
     settings.write_text("{}", encoding="utf-8")
