@@ -2,7 +2,7 @@
 
 [官网](https://spiceagent.vercel.app/) · [GitHub](https://github.com/beelovelife/spice)
 
-> 一个使用 Python 构建的本地 coding agent，提供 CLI / TUI 两种交互形态，支持多 LLM provider、可扩展工具体系、会话持久化、上下文压缩、技能（skills）与本地扩展（extensions）。
+> 一个使用 Python 构建的本地通用 Agent 与可扩展 Agent Harness，提供 CLI / TUI 两种交互形态，支持多 LLM provider、受控工具与沙箱、可恢复会话、上下文压缩、技能（skills）、MCP 与本地扩展（extensions）。
 
 Spice 强调架构边界清晰、运行链路可追踪、会话可恢复、工具受控。整体心态是「核心稳、能力放边缘」：默认尽量从 CLI 命令、skill、扩展、配置项接入新能力，避免把 agent loop 写成万能大文件。
 
@@ -107,6 +107,8 @@ export DEEPSEEK_API_KEY="sk-..."
 }
 ```
 
+模型 profile 保存时会保留 `${VAR}` 引用，并移除旧的内联明文。需要继续使用旧密钥时，可将值放入环境变量或 `secrets.json`，并在 profile 中指定 `api_key_env`。
+
 支持的密钥如下：
 
 | Provider  | 环境变量                                  |
@@ -142,6 +144,29 @@ spice config set default-model gpt-5.1
   }
 }
 ```
+
+同一 Provider 下可以集中配置端点、协议和凭据引用。
+
+```json
+{
+  "defaultModel": "gateway/compact-model",
+  "providers": {
+    "gateway": {
+      "baseUrl": "https://llm.example.test/v1",
+      "protocol": "openai-responses",
+      "apiKey": "${GATEWAY_API_KEY}",
+      "models": ["compact-model", {"id": "vision-model", "supportsVision": true}],
+      "modelOverrides": {
+        "compact-model": {"outputTokens": 4096}
+      }
+    }
+  }
+}
+```
+
+模型依次应用 Provider 默认值、模型声明、`modelOverrides` 和旧顶层 `models` profile 中显式写出的字段。
+`apiKey` 可引用环境变量，也可以直接用 `api_key_env` 指定变量名。密钥放在环境变量或 `secrets.json`。
+`spice models` 查看注册结果，`spice doctor --verbose` 查看配置诊断。
 
 Flash 的当前 API 模型名为 `deepseek-flash`，对应 DeepSeek V4.1 Flash；可在 `/models` 中选择 `deepseek/deepseek-flash`。旧 `deepseek-v4-flash` 选择仍可解析到新版。内置 Flash 费用按官方峰时费率估算，非峰时实际费用更低，详见 [DeepSeek 模型与价格](https://api-docs.deepseek.com/quick_start/pricing/)。
 
@@ -196,6 +221,17 @@ CLI/TUI 将其显示为“暂停待继续”，已完成的工具结果和续跑
 `spice run` 的退出码为：`0` 正常结束、`1` 执行失败、`2` 预算用尽待继续、`130` 中断；
 `--json` 的 `turn_end` 事件包含 `status` 和可选的 `checkpoint`。
 
+已通过 `/task <目标>` 或 `/goal <目标>` 启动长任务时，使用 `/task continue [补充说明]` 或
+`/goal continue [补充说明]` 发起一次受控续跑。恢复会话后也使用同一命令。运行中按 Ctrl+C 可停下当前这轮。
+中断或需要用户决策后，补充说明再继续。`/task cancel` 结束当前长任务。`/task status` 查看剩余额度、
+停止原因、已记录 Token 和费用。
+
+每个长任务默认可续跑 12 次。同一会话默认可续跑 24 次，在 `settings.json` 中用
+`max_session_continuations` 调整。额度在模型请求前扣除，回退分支后仍计入同一会话。
+`long_task_usage_limits` 可设置 `task_tokens`、`session_tokens`、`task_cost_usd` 和
+`session_cost_usd`。仅当已记录用量或费用达到阈值时，才拦截下一次续跑。单个请求仍由模型输出上限约束，
+请求结束后才可能取得用量，实际费用以 Provider 账单为准。状态会标出缺少用量或费率的请求。
+
 ### 会话管理（`spice sessions`）
 
 | 子命令                                              | 说明                                                |
@@ -223,10 +259,15 @@ CLI/TUI 将其显示为“暂停待继续”，已完成的工具结果和续跑
 - `memory.enabled`、`logging.retention_days`
 - `storage.backend`、`storage.sqlitePath`
 - `tools.max_concurrency`、`tools.default_timeout_seconds`
+- `modelRouting.requestTimeoutSeconds`
 - `modelRouting.retry.enabled`、`modelRouting.retry.maxAttempts`
 - `modelRouting.fallback.enabled`、`modelRouting.fallback.profiles`
 
 `--debug` 提升标准运行日志级别；`run --trace` 生成结构化运行轨迹。
+
+`tools.default_timeout_seconds` 是未声明专用时限的工具的默认值。Bash 的命令默认时限为 30 秒，单次 `timeout` 可指定 1 至 600 秒。执行器另外留出收尾和落盘时间。子代理并行批次的时限为 600 秒。
+
+`modelRouting.requestTimeoutSeconds` 可用 `spice config set` 设置为 1 至 3600 秒或 `off`，默认为 `off`。该时限覆盖每次模型请求从启动到流结束。OpenAI 兼容端点与 Anthropic 的连接和流读取仍由各自 SDK 控制，Gemini 使用其 SDK HTTP 配置。超过 Spice 的总时限会返回 `timeout`，是否重试由现有流式路由规则决定。
 
 交互执行过程中，TUI 可用 `Esc` 或 `Ctrl+C` 取消当前模型/工具调用并继续会话；普通 CLI 可用 `Ctrl+C`。取消不会回滚工具已经产生的文件或外部副作用。Textual TUI 在工作时仍可继续输入，提交的内容会进入可见队列；provider 返回的 Thinking 会在流式阶段展开，完成后自动折叠并可点击重新展开。普通 CLI 会把完成的 Thinking 收成摘要，可通过 `/thinking` 查看最近一段全文。
 
@@ -239,6 +280,10 @@ CLI/TUI 将其显示为“暂停待继续”，已完成的工具结果和续跑
 | `spice sandbox exec "<command>"`    | 通过当前 sandbox 后端执行 shell 命令                 |
 | `spice sandbox stop`                | 停止 Docker 容器；workspace/local 模式不支持 stop   |
 
+Docker 默认复用当前工作区的持久容器。配置 `sandbox.docker.persist=false` 后，每个会话使用独立容器并在关闭时回收。沙箱镜像需提供 Bash 和 GNU `timeout`，用于控制容器内的工具命令时限。
+
+Docker 初始化或执行失败时，Spice 停止该次执行。旧配置若启用了 `sandbox.docker.fallback_to_local`，启动时会报错并提示删除该字段或设为 `false`。
+
 ### Storage（`spice storage`）
 
 默认使用 `~/.spice/sessions/` 下的 JSONL 文件。切换 SQLite 时：
@@ -248,6 +293,8 @@ spice config set storage.backend sqlite
 spice config set storage.sqlitePath ~/.spice/spice.db
 spice storage init
 ```
+
+超长工具输出保存在 `~/.spice/tool-results/` 的会话子目录，可在该会话内通过 `read_tool_output` 分段读取。重置或删除会话时会清理对应产物，也兼容工作区 `.spice/tool-results/` 下的旧产物。
 
 ### 技能（`spice skills`）
 
@@ -259,7 +306,7 @@ spice storage init
 
 ### MCP（`spice mcp`）
 
-Spice 从 `~/.spice/settings.json` 的 `mcpServers` 读取全局服务器，并兼容项目级 `.mcp.json`。项目配置的 stdio 命令首次启动前会请求信任确认。
+Spice 从 `~/.spice/settings.json` 的 `mcpServers` 读取全局服务器，并兼容项目级 `.mcp.json`。项目级 stdio 和 Streamable HTTP 服务都需要信任配置。未授权的同名项目服务会保留全局服务可用。
 
 ```json
 {
@@ -276,18 +323,18 @@ Spice 从 `~/.spice/settings.json` 的 `mcpServers` 读取全局服务器，并�
 }
 ```
 
-密钥应放在环境变量或 `~/.spice/secrets.json`，配置中通过 `${VAR}` 引用。
+密钥放在环境变量或 `~/.spice/secrets.json`，配置中通过 `${VAR}` 引用。项目服务先确认配置和变量授权，再解析变量。项目 HTTP URL 使用固定地址，凭据引用放在 headers。可用 `tools.readOnly` 显式列出允许免确认并在 plan 模式使用的工具名称。项目级工具许可随服务配置一起确认。
 
 | 命令 | 说明 |
 |---|---|
-| `spice mcp list` | 列出合并后的 MCP 配置 |
+| `spice mcp list` | 列出全局与项目 MCP 配置的安全摘要 |
 | `spice mcp add <name> --command ... --arg ...` | 添加全局 stdio Server |
 | `spice mcp add <name> --url ...` | 添加全局 Streamable HTTP Server |
 | `spice mcp test <name>` | 连接并检查 Server |
 | `spice mcp tools <name>` | 查看发现的工具及确认策略 |
 | `spice mcp enable\|disable <name>` | 启用或禁用全局 Server |
 | `spice mcp remove <name>` | 删除全局 Server |
-| `spice mcp trust <name>` | 信任当前项目的 stdio Server 配置 |
+| `spice mcp trust <name>` | 信任当前项目的 MCP 服务配置和所列授权 |
 
 交互模式使用 `/mcp` 查看连接状态，使用 `/mcp reload` 重载配置和工具。
 
@@ -325,8 +372,8 @@ Spice 从 `~/.spice/settings.json` 的 `mcpServers` 读取全局服务器，并�
 | `/compact [status|focus]`  | 手动压缩上下文                              |
 | `/memory [project|global|all|status|show ...]` | 萃取或查看长期记忆       |
 | `/plan [task|execute|cancel]` | 进入只读 plan 模式或规划任务             |
-| `/task <objective|status|cancel|complete>` | 长任务管理                     |
-| `/goal <objective|status|cancel|complete>` | 长期目标管理                   |
+| `/task <objective\|status\|continue [instruction]\|cancel\|complete>` | 长任务管理 |
+| `/goal <objective\|status\|continue [instruction]\|cancel\|complete>` | 长期目标管理 |
 | `/skills`           | 列出已安装 skill                                    |
 | `/skill:<name> [任务说明]` | 加载 skill 并启动当前 agent 执行工作流          |
 | `/skill --show <name>` | 仅查看 skill 内容，不启动模型调用                |
@@ -338,6 +385,8 @@ CLI 与 TUI 复用 command registry 和会话服务；少量界面相关的选�
 上下文容量保护会在首次模型请求前，以及完整工具轮次结束、下一次请求前检查预算，估算包括消息、运行时状态、临时 reasoning 和工具 schema。主会话超预算时先保存进度，再压缩旧历史，保留完整的 tool call/result 配对；压缩失败、没有安全分界或压缩后仍超预算时，以 `context_limit` 停止，不再继续调用主模型。已完成操作不会回滚，历史仍可恢复；可通过 `/compact`、减少输入或切换更大窗口模型后继续。子代理暂不自动压缩，超预算时返回错误。该保护依赖模型的 `context_window` 配置与轻量 token 估算，不是 provider 精确计数。
 
 图片按需进入模型输入：新上传的图片、`view_image` 和 `browser_check` 返回的图片供下一次模型回复使用，同轮多张图片一起发送；模型回复后，后续请求只保留文字与工具结果，不再累计发送旧图片。失败请求的重试仍携带尚未获得回复的图片。会话原始图片记录继续保留；需要再次查看时，模型重新调用图片或浏览器工具。CLI、TUI、子代理及恢复的会话使用同一规则。
+
+`browser_check` 默认只连接公网地址。检查本地开发站点时，在用户 `settings.json` 的 `tools.browser.allowed_private_origins` 写入允许的源，例如 `["http://127.0.0.1:3000"]`。跳转和页面资源也按各自的源校验。
 
 执行错误作为独立会话事件保存，不进入模型消息上下文。CLI/TUI 重新进入或 `/resume` 恢复会话时，按当前分支的原始顺序展示“历史错误”，后续成功的回复不会抹去先前的失败记录。旧会话只有失败状态、没有具体错误文本时，会显示失败提示并指向运行日志。
 
@@ -368,8 +417,10 @@ CLI 与 TUI 复用 command registry 和会话服务；少量界面相关的选�
 Skill 是 Markdown 描述的复用工作流。Spice 从以下位置加载 `<name>/SKILL.md`，同名时后列来源覆盖前列来源：
 
 1. 用户级：`~/.spice/skills/<name>/SKILL.md`
-2. 项目级：从当前目录向上查找最近的 `.spice/skills/<name>/SKILL.md`
+2. 项目级：从当前目录向上查找最近的 `.spice/skills/<name>/SKILL.md`，使用已授信目录中的项目技能
 3. 显式路径：通过 `--skill-path` 或 API 提供的 skill 文件/目录
+
+项目级 `SPICE.md` 和 skills 共用工作区信任。审阅项目内容后，可用 `spice trust-workspace <目录>` 授信，使用 `--revoke` 撤销。目录应为这些项目配置所在的根目录。
 
 每个 skill 支持 `description`、`triggers`、`always` 等 frontmatter，可被模型通过 `skills_list` / `skill_view` 工具检索查看，或通过 `/skill:<name> [任务说明]`（也支持 `/skill <name> [任务说明]`）直接触发。调用会把技能说明、资源目录及可选任务说明交给当前 agent，继续遵守当前会话的模式、工具权限与确认要求；使用 `/skill --show <name>` 或 `spice skills view <name>` 可仅查看内容，不启动模型调用。
 

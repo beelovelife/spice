@@ -53,7 +53,7 @@ app = typer.Typer(
     add_completion=False,
     invoke_without_command=True,
     no_args_is_help=False,
-    help="Spice command line agent.",
+    help="Spice local general-purpose agent and extensible agent harness.",
 )
 config_app = typer.Typer(help="Manage Spice configuration.")
 sessions_app = typer.Typer(help="Manage Spice sessions.", invoke_without_command=True)

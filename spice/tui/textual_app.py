@@ -100,7 +100,7 @@ class SpiceTextualApp(App[None]):
 
     CSS_PATH = "app.tcss"
     TITLE = "Spice"
-    SUB_TITLE = "Local coding agent"
+    SUB_TITLE = "Local agent harness"
 
     BINDINGS = [
         Binding("escape", "interrupt", "Stop", priority=True),
